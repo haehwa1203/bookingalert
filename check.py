@@ -3,7 +3,7 @@ import os
 import re
 import sys
 import urllib.request
-from playwright.sync_api import sync_playwright
+from playwright.sync_api import sync_playwright, TimeoutError as PlaywrightTimeoutError
 
 WEBHOOK_URL = os.environ.get("DISCORD_WEBHOOK_URL", "").strip()
 TEST_ALERT = os.environ.get("TEST_ALERT", "false").lower() == "true"
@@ -41,11 +41,29 @@ def check_dec16_open() -> bool:
             ),
         )
         page = context.new_page()
-        page.goto(URL, wait_until="networkidle", timeout=30000)
-        page.wait_for_timeout(2500)
 
+        # 이미지·영상·폰트 차단으로 로딩 속도 개선
+        page.route(
+            "**/*",
+            lambda route: route.abort()
+            if route.request.resource_type in ("image", "media", "font")
+            else route.continue_(),
+        )
+
+        try:
+            page.goto(URL, wait_until="domcontentloaded", timeout=60000)
+        except PlaywrightTimeoutError:
+            print("[접속 실패] 60초 동안 디트릭스 서버 응답이 없습니다. (해외 IP 차단 가능성)")
+            browser.close()
+            sys.exit(1)
+
+        # 상영 날짜 AJAX 로딩 대기
+        page.wait_for_timeout(5000)
+
+        print(f"페이지 제목: {page.title()}")
         html = page.content()
         body_text = page.inner_text("body")
+        print("페이지 본문 일부:", " ".join(body_text.split())[:200])
         browser.close()
 
     date_code_found = any(
